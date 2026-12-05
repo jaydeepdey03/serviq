@@ -1,22 +1,16 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-
 import jwt
-
 from app.core.config import Settings
 from app.core.errors import UnauthorizedError
 
 ROLES = ("customer", "agent", "admin")
 
-
 @dataclass(frozen=True)
 class Principal:
     """Authenticated caller. `subject` is the customer id for customers."""
-
     subject: str
     role: str
-
-
 def create_token(settings: Settings, subject: str, role: str) -> str:
     now = datetime.now(UTC)
     payload = {
@@ -25,11 +19,7 @@ def create_token(settings: Settings, subject: str, role: str) -> str:
         "iat": now,
         "exp": now + timedelta(minutes=settings.token_ttl_minutes),
     }
-    return jwt.encode(
-        payload, settings.jwt_secret.get_secret_value(), algorithm=settings.jwt_algorithm
-    )
-
-
+    return jwt.encode(payload, settings.jwt_secret.get_secret_value(), algorithm=settings.jwt_algorithm)
 def decode_token(settings: Settings, token: str) -> Principal:
     try:
         claims = jwt.decode(

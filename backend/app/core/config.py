@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr(_DEV_SECRET)
     jwt_algorithm: str = "HS256"
     token_ttl_minutes: int = 60
+    allow_self_registration: bool = False
+    password_min_length: int = 10
 
     agent_max_steps: int = 5
     intent_min_confidence: float = 0.4

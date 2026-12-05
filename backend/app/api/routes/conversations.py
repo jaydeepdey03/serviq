@@ -21,7 +21,7 @@ from app.api.deps import (
 )
 from app.commerce.base import OrderService
 from app.core.config import Settings
-from app.core.errors import BudgetExceededError
+from app.core.errors import BudgetExceededError, ForbiddenError
 from app.core.security import Principal
 from app.db.models import Conversation, Message
 from app.llm.base import LLMProvider

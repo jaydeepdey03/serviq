@@ -92,5 +92,3 @@ class MockOrderService:
             order.status = OrderStatus.CANCELLED
             self._cancel_keys.add(idempotency_key)
         return order.model_copy(deep=True)
-
-

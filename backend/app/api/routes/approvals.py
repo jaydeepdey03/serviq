@@ -10,7 +10,7 @@ from app.approvals.service import ApprovalService
 from app.commerce.base import OrderService
 from app.core.config import Settings
 from app.core.security import Principal
-from app.db.models import Approval
+from app.db.models import Approval, ToolCall
 
 router = APIRouter(prefix="/v1/approvals")
 staff_only = require_roles("agent", "admin")
@@ -21,10 +21,18 @@ class DecisionIn(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
-def _view(a: Approval) -> dict[str, Any]:
-    return {"id": str(a.id), "tool_call_id": str(a.tool_call_id), "status": a.status,
-            "requested_at": a.requested_at.isoformat(), "expires_at": a.expires_at.isoformat(),
-            "decided_by": a.decided_by, "reason": a.reason}
+def _view(a: Approval, call: ToolCall) -> dict[str, Any]:
+    return {
+        "id": str(a.id),
+        "tool_call_id": str(a.tool_call_id),
+        "action": call.name,
+        "args": call.args,
+        "status": a.status,
+        "requested_at": a.requested_at.isoformat(),
+        "expires_at": a.expires_at.isoformat(),
+        "decided_by": a.decided_by,
+        "reason": a.reason,
+    }
 
 
 def _service(session: AsyncSession, orders: OrderService, settings: Settings) -> ApprovalService:
@@ -38,7 +46,8 @@ async def list_pending(
     orders: OrderService = Depends(get_orders),
     settings: Settings = Depends(get_settings),
 ) -> list[dict[str, Any]]:
-    return [_view(a) for a in await _service(session, orders, settings).list_pending()]
+    svc = _service(session, orders, settings)
+    return [_view(a, await svc.get_call(a)) for a in await svc.list_pending()]
 
 
 @router.post("/{approval_id}/decision")
@@ -50,7 +59,6 @@ async def decide(
     orders: OrderService = Depends(get_orders),
     settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
-    approval = await _service(session, orders, settings).decide(
-        approval_id, principal, body.approve, body.reason
-    )
-    return _view(approval)
+    svc = _service(session, orders, settings)
+    approval = await svc.decide(approval_id, principal, body.approve, body.reason)
+    return _view(approval, await svc.get_call(approval))

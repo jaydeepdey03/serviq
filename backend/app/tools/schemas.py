@@ -9,6 +9,7 @@ class ToolName(StrEnum):
     CHECK_DELIVERY = "check_delivery"
     CHECK_REFUND_ELIGIBILITY = "check_refund_eligibility"
     INITIATE_CANCELLATION = "initiate_cancellation"
+    INITIATE_REFUND = "initiate_refund"
     CREATE_TICKET = "create_ticket"
 
 
@@ -26,6 +27,10 @@ class OrderArgs(BaseModel):
 
 
 class CancellationArgs(OrderArgs):
+    reason: str = Field(default="", max_length=500)
+
+
+class RefundArgs(OrderArgs):
     reason: str = Field(default="", max_length=500)
 
 
@@ -60,11 +65,19 @@ class RefundResult(BaseModel):
     reason: str
 
 
-class CancellationResult(BaseModel):
+class ApprovalRequestResult(BaseModel):
     order_id: str
     state: str  # pending_approval | rejected
     reason: str
     approval_id: str | None = None
+
+
+class CancellationResult(ApprovalRequestResult):
+    pass
+
+
+class RefundRequestResult(ApprovalRequestResult):
+    pass
 
 
 class TicketResult(BaseModel):

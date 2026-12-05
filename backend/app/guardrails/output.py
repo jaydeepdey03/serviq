@@ -1,29 +1,19 @@
 import re
 from dataclasses import dataclass
-
 from app.agent.schemas import IntentLabel
 from app.tools.schemas import ToolOutcome, ToolStatus
-
 SYSTEM_CANARY = "[[SYS-CANARY-7f3a91]]"
 _CARD = re.compile(r"\b(?:\d[ -]?){13,16}\b")
 _NEEDS_DOCS = {IntentLabel.POLICY_QUESTION, IntentLabel.REFUND, IntentLabel.CANCEL}
-
-
 def redact_pii(text: str) -> str:
     return _CARD.sub("[redacted]", text)
-
-
 def leaks_system_prompt(text: str) -> bool:
     return SYSTEM_CANARY in text
-
-
 @dataclass(frozen=True)
 class GroundingVerdict:
     ok: bool
     citations: list[str]
     reason: str = ""
-
-
 def check_grounding(
     intent: IntentLabel,
     cited_aliases: list[str],
