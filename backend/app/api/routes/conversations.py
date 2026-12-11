@@ -13,15 +13,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent.loop import SupportAgent
 from app.agent.memory import pending_summary_slice, summarize, to_history
 from app.api.deps import (
+    get_orders,
     get_principal,
     get_retriever_factory,
     get_session,
     get_settings,
     load_conversation,
 )
+from app.approvals.service import ApprovalService
 from app.commerce.base import OrderService
 from app.core.config import Settings
-from app.core.errors import BudgetExceededError, ForbiddenError
+from app.core.errors import BudgetExceededError, ConflictError, ForbiddenError
 from app.core.security import Principal
 from app.db.models import Conversation, Message
 from app.llm.base import LLMProvider
@@ -51,6 +53,40 @@ async def create_conversation(
     return {"id": str(conv.id)}
 
 
+@router.get("")
+async def list_conversations(
+    principal: Principal = Depends(get_principal), session: AsyncSession = Depends(get_session)
+) -> list[dict[str, Any]]:
+    query = select(Conversation).order_by(Conversation.created_at.desc())
+    if principal.role not in ("agent", "admin"):
+        query = query.where(Conversation.customer_id == principal.subject)
+    return [
+        {
+            "id": str(c.id),
+            "customer_id": c.customer_id,
+            "status": c.status,
+            "created_at": c.created_at.isoformat(),
+        }
+        for c in await session.scalars(query)
+    ]
+
+
+@router.post("/{conversation_id}/close")
+async def close_conversation(
+    conversation_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    session: AsyncSession = Depends(get_session),
+    orders: OrderService = Depends(get_orders),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, Any]:
+    conv = await load_conversation(session, conversation_id, principal)
+    if conv.status != "closed":
+        conv.status = "closed"
+        await ApprovalService(session, orders, settings).expire_for_conversation(conv.id)
+        await session.commit()
+    return {"id": str(conv.id), "status": conv.status}
+
+
 @router.get("/{conversation_id}")
 async def get_conversation(
     conversation_id: uuid.UUID,
@@ -62,7 +98,9 @@ async def get_conversation(
         select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)
     )
     return {
-        "id": str(conv.id), "status": conv.status, "tokens_used": conv.tokens_used,
+        "id": str(conv.id),
+        "status": conv.status,
+        "tokens_used": conv.tokens_used,
         "messages": [{"role": m.role, "content": m.content, "intent": m.intent} for m in rows],
     }
 
@@ -80,15 +118,26 @@ async def post_message(
     conv = await load_conversation(session, conversation_id, principal)
     if conv.customer_id != principal.subject:
         raise ForbiddenError("only the conversation owner can post messages")
+    if conv.status == "closed":
+        raise ConflictError("conversation is closed")
     if conv.tokens_used >= settings.conversation_token_budget:
         raise BudgetExceededError("conversation token budget exhausted")
 
     stream = _stream_turn(
-        request.app.state.sessionmaker, request.app.state.llm, request.app.state.orders,
-        retriever_factory, settings, conv.id, principal.subject, body.content,
+        request.app.state.sessionmaker,
+        request.app.state.llm,
+        request.app.state.orders,
+        retriever_factory,
+        settings,
+        conv.id,
+        principal.subject,
+        body.content,
     )
-    return StreamingResponse(stream, media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 
 def NotFoundErr() -> Exception:  # noqa: N802
@@ -113,15 +162,17 @@ async def _stream_turn(
         rows = [
             (m.role, m.content)
             for m in await session.scalars(
-                select(Message).where(Message.conversation_id == conversation_id)
+                select(Message)
+                .where(Message.conversation_id == conversation_id)
                 .order_by(Message.created_at)
             )
         ]
         session.add(Message(conversation_id=conversation_id, role="user", content=content))
         await session.commit()
 
-        agent = SupportAgent(llm, retriever_factory(session),
-                             ToolExecutor(session, orders, settings), settings)
+        agent = SupportAgent(
+            llm, retriever_factory(session), ToolExecutor(session, orders, settings), settings
+        )
         ctx = ToolContext(conversation_id=conversation_id, customer_id=customer_id)
         done: dict[str, Any] | None = None
         try:
@@ -141,16 +192,29 @@ async def _stream_turn(
 
 
 async def _persist_turn(
-    session: AsyncSession, llm: LLMProvider, settings: Settings, conv: Conversation,
-    rows: list[tuple[str, str]], content: str, done: dict[str, Any],
+    session: AsyncSession,
+    llm: LLMProvider,
+    settings: Settings,
+    conv: Conversation,
+    rows: list[tuple[str, str]],
+    content: str,
+    done: dict[str, Any],
 ) -> None:
-    session.add(Message(conversation_id=conv.id, role="assistant", content=done["answer"],
-                        intent=done.get("intent"), trace_id=done.get("trace_id")))
+    session.add(
+        Message(
+            conversation_id=conv.id,
+            role="assistant",
+            content=done["answer"],
+            intent=done.get("intent"),
+            trace_id=done.get("trace_id"),
+        )
+    )
     usage = done["usage"]
     conv.tokens_used += usage["prompt_tokens"] + usage["completion_tokens"]
     all_rows = [*rows, ("user", content), ("assistant", done["answer"])]
-    old = pending_summary_slice(all_rows, settings.history_window, conv.summarized_count,
-                                settings.summary_batch)
+    old = pending_summary_slice(
+        all_rows, settings.history_window, conv.summarized_count, settings.summary_batch
+    )
     if old:
         conv.summary, u = await summarize(llm, conv.summary, old)
         conv.tokens_used += u.total

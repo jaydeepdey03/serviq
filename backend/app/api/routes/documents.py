@@ -27,8 +27,15 @@ async def upload_document(
 ) -> dict[str, Any]:
     data = await file.read(settings.max_upload_bytes + 1)
     doc = await IngestService(session, llm, settings).ingest(file.filename or "upload.txt", data)
-    session.add(AuditLog(actor=principal.subject, action="document.ingest", entity="document",
-                         entity_id=str(doc.id), payload={"title": doc.title}))
+    session.add(
+        AuditLog(
+            actor=principal.subject,
+            action="document.ingest",
+            entity="document",
+            entity_id=str(doc.id),
+            payload={"title": doc.title},
+        )
+    )
     await session.commit()
     return {"id": str(doc.id), "title": doc.title}
 
@@ -50,6 +57,12 @@ async def delete_document(
     if await session.get(Document, document_id) is None:
         raise NotFoundError("document not found")
     await session.execute(delete(Document).where(Document.id == document_id))
-    session.add(AuditLog(actor=principal.subject, action="document.delete", entity="document",
-                         entity_id=str(document_id)))
+    session.add(
+        AuditLog(
+            actor=principal.subject,
+            action="document.delete",
+            entity="document",
+            entity_id=str(document_id),
+        )
+    )
     await session.commit()

@@ -40,7 +40,9 @@ async def test_cannot_read_other_customers_order(tools, ctx):
 
 
 async def test_invalid_args_and_unknown_tool(tools, ctx):
-    assert (await tools.execute(ctx, "get_order", {"order_id": "; DROP TABLE"})).status is ToolStatus.ERROR
+    assert (
+        await tools.execute(ctx, "get_order", {"order_id": "; DROP TABLE"})
+    ).status is ToolStatus.ERROR
     assert (await tools.execute(ctx, "run_sql", {})).status is ToolStatus.ERROR
 
 

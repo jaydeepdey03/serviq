@@ -12,7 +12,9 @@ class FakeLLM:
         self.calls: list[list[ChatMessage]] = []
         self._dim = dim
 
-    async def structured(self, messages: list[ChatMessage], response_model: type[T]) -> tuple[T, Usage]:
+    async def structured(
+        self, messages: list[ChatMessage], response_model: type[T]
+    ) -> tuple[T, Usage]:
         self.calls.append(messages)
         if not self.script:
             raise LLMError("FakeLLM script exhausted")

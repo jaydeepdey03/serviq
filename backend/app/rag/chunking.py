@@ -29,7 +29,8 @@ def chunk_text(text: str, max_chars: int = 2000, overlap: int = 200) -> list[Tex
 
 def _sections(text: str) -> list[tuple[str, str]]:
     sections: list[tuple[str, str]] = []
-    heading, buf = "", []
+    heading = ""
+    buf: list[str] = []
     for line in text.splitlines():
         m = _HEADING.match(line)
         if m:

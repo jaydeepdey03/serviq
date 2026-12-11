@@ -68,13 +68,21 @@ class IngestService:
         for i in range(0, len(chunks), EMBED_BATCH):
             vectors += await self._llm.embed([c.text for c in chunks[i : i + EMBED_BATCH]])
 
-        doc = Document(id=uuid.uuid4(), title=PurePath(filename).stem, source=filename, sha256=digest)
+        doc = Document(
+            id=uuid.uuid4(), title=PurePath(filename).stem, source=filename, sha256=digest
+        )
         self._session.add(doc)
         await self._session.flush()
         for c, vec in zip(chunks, vectors, strict=True):
             self._session.add(
-                Chunk(document_id=doc.id, ord=c.ord, text=c.text, embedding=vec,
-                      embed_model=self._s.embed_model, meta={"heading": c.heading})
+                Chunk(
+                    document_id=doc.id,
+                    ord=c.ord,
+                    text=c.text,
+                    embedding=vec,
+                    embed_model=self._s.embed_model,
+                    meta={"heading": c.heading},
+                )
             )
         await self._session.commit()
         return doc

@@ -38,7 +38,9 @@ class AuthService:
         if role not in ROLES:
             raise InvalidInputError(f"role must be one of {list(ROLES)}")
         if len(password) < self._s.password_min_length:
-            raise InvalidInputError(f"password must be at least {self._s.password_min_length} characters")
+            raise InvalidInputError(
+                f"password must be at least {self._s.password_min_length} characters"
+            )
         email = normalize_email(email)
         if role == "customer" and customer_id is None:
             customer_id = f"cust_{uuid.uuid4().hex[:12]}"
@@ -58,7 +60,11 @@ class AuthService:
             raise ConflictError("email or customer id already registered") from exc
         self._session.add(
             AuditLog(
-                actor=str(user.id), action="user.create", entity="user", entity_id=str(user.id), payload={"role": role}
+                actor=str(user.id),
+                action="user.create",
+                entity="user",
+                entity_id=str(user.id),
+                payload={"role": role},
             )
         )
         await self._session.commit()

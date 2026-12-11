@@ -22,7 +22,9 @@ class OpenAICompatProvider:
         )
         self._instructor = instructor.from_openai(self._client, mode=instructor.Mode.JSON)
 
-    async def structured(self, messages: list[ChatMessage], response_model: type[T]) -> tuple[T, Usage]:
+    async def structured(
+        self, messages: list[ChatMessage], response_model: type[T]
+    ) -> tuple[T, Usage]:
         try:
             parsed, completion = await self._instructor.chat.completions.create_with_completion(
                 model=self._s.llm_model,
@@ -45,7 +47,9 @@ class OpenAICompatProvider:
         kwargs = {"dimensions": self._s.embed_dim} if self._s.embed_send_dimensions else {}
         try:
             resp = await self._client.embeddings.create(
-                model=self._s.embed_model, input=texts, **kwargs  # type: ignore[arg-type]
+                model=self._s.embed_model,
+                input=texts,
+                **kwargs,  # type: ignore[arg-type]
             )
         except Exception as exc:
             raise LLMError(f"embedding call failed: {type(exc).__name__}") from exc

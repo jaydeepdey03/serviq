@@ -12,10 +12,9 @@ from typing import Any, Protocol
 from app.agent.prompts import chunk_aliases, classify_messages, decision_messages
 from app.agent.schemas import Decision, Intent, IntentLabel
 from app.core.config import Settings
-from app.guardrails.input import REFUSAL_MESSAGE, scan_input
+from app.guardrails.input import REFUSAL_MESSAGE, injection_reasons, scan_input
 from app.guardrails.output import check_grounding, leaks_system_prompt, redact_pii
 from app.llm.base import ChatMessage, LLMError, LLMProvider, Usage
-from app.guardrails.input import injection_reasons
 from app.obs.tracing import record_usage, span, start_turn, trace_id_of
 from app.rag.service import RetrievedChunk, Retriever
 from app.tools.schemas import ToolContext, ToolOutcome, ToolStatus
@@ -27,7 +26,9 @@ NO_TICKET_MESSAGE = "I couldn't hand this off automatically. Please contact supp
 class ToolRunner(Protocol):
     def describe(self) -> str: ...
 
-    async def execute(self, ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> ToolOutcome: ...
+    async def execute(
+        self, ctx: ToolContext, name: str, raw_args: dict[str, Any]
+    ) -> ToolOutcome: ...
 
 
 @dataclass(frozen=True)
@@ -59,8 +60,13 @@ class SupportAgent:
             root.end()
 
     async def _run(
-        self, text: str, history: list[ChatMessage], summary: str, ctx: ToolContext,
-        usage: Usage, parent: Any,
+        self,
+        text: str,
+        history: list[ChatMessage],
+        summary: str,
+        ctx: ToolContext,
+        usage: Usage,
+        parent: Any,
     ) -> AsyncIterator[AgentEvent]:
         verdict = scan_input(text, self._s.max_message_chars)
         if verdict.blocked:
@@ -84,8 +90,11 @@ class SupportAgent:
             try:
                 with span("llm.decision", parent) as s:
                     decision, u = await self._llm.structured(
-                        decision_messages(self._tools.describe(), summary, history, text,
-                                          aliases, outcomes), Decision)
+                        decision_messages(
+                            self._tools.describe(), summary, history, text, aliases, outcomes
+                        ),
+                        Decision,
+                    )
                     usage.add(u)
                     record_usage(s, u)
             except LLMError:
@@ -114,8 +123,11 @@ class SupportAgent:
             yield AgentEvent("tool_result", outcome.model_dump(mode="json"))
             if outcome.status is ToolStatus.PENDING_APPROVAL:
                 yield AgentEvent("approval_required", outcome.data)
-                msg = (f"Your cancellation request for order {outcome.data.get('order_id')} was "
-                       "sent to a human for approval. You'll be updated once it is reviewed.")
+                kind = "refund" if outcome.tool == "initiate_refund" else "cancellation"
+                msg = (
+                    f"Your {kind} request for order {outcome.data.get('order_id')} was "
+                    "sent to a human for approval. You'll be updated once it is reviewed."
+                )
                 for e in self._final(msg, "pending_approval", intent, usage):
                     yield e
                 return
@@ -123,7 +135,9 @@ class SupportAgent:
         async for e in self._escalate(ctx, "step_limit_reached", text, intent, usage):
             yield e
 
-    async def _classify(self, text: str, history: list[ChatMessage], usage: Usage, parent: Any) -> Intent:
+    async def _classify(
+        self, text: str, history: list[ChatMessage], usage: Usage, parent: Any
+    ) -> Intent:
         try:
             with span("llm.classify", parent) as s:
                 intent, u = await self._llm.structured(classify_messages(history, text), Intent)
@@ -144,11 +158,19 @@ class SupportAgent:
             logger.exception("retrieval failed")
             return []
         # Retrieved documents are untrusted: drop relevance misses and injection attempts.
-        return [c for c in found if c.score >= self._s.rag_min_score and not injection_reasons(c.text)]
+        return [
+            c for c in found if c.score >= self._s.rag_min_score and not injection_reasons(c.text)
+        ]
 
     async def _answer(
-        self, decision: Decision, intent: Intent, aliases: dict[str, RetrievedChunk],
-        outcomes: list[ToolOutcome], ctx: ToolContext, text: str, usage: Usage,
+        self,
+        decision: Decision,
+        intent: Intent,
+        aliases: dict[str, RetrievedChunk],
+        outcomes: list[ToolOutcome],
+        ctx: ToolContext,
+        text: str,
+        usage: Usage,
     ) -> AsyncIterator[AgentEvent]:
         answer = redact_pii(decision.answer or "")
         grounding = check_grounding(intent.label, decision.citations, set(aliases), outcomes)
@@ -172,8 +194,10 @@ class SupportAgent:
         outcome = await self._tools.execute(ctx, "create_ticket", args)
         yield AgentEvent("tool_result", outcome.model_dump(mode="json"))
         if outcome.status is ToolStatus.OK:
-            msg = ("I've passed this to a human support agent who will follow up. "
-                   f"Reference: {outcome.data['ticket_id']}.")
+            msg = (
+                "I've passed this to a human support agent who will follow up. "
+                f"Reference: {outcome.data['ticket_id']}."
+            )
         else:
             msg = NO_TICKET_MESSAGE
         for e in self._final(msg, "escalated", intent, usage):
@@ -181,17 +205,32 @@ class SupportAgent:
 
     @staticmethod
     def _final(
-        text: str, status: str, intent: Intent | None, usage: Usage, citations: list[str] | None = None
+        text: str,
+        status: str,
+        intent: Intent | None,
+        usage: Usage,
+        citations: list[str] | None = None,
     ) -> list[AgentEvent]:
         # The full answer is validated before streaming, so tokens are emitted post-guardrail.
         words = text.split(" ")
-        events = [AgentEvent("token", {"text": " ".join(words[i : i + 3]) + " "})
-                  for i in range(0, len(words), 3)]
-        events.append(AgentEvent("done", {
-            "answer": text, "status": status,
-            "intent": intent.label.value if intent else None,
-            "citations": citations or [],
-            "usage": {"prompt_tokens": usage.prompt_tokens,
-                      "completion_tokens": usage.completion_tokens, "calls": usage.calls},
-        }))
+        events = [
+            AgentEvent("token", {"text": " ".join(words[i : i + 3]) + " "})
+            for i in range(0, len(words), 3)
+        ]
+        events.append(
+            AgentEvent(
+                "done",
+                {
+                    "answer": text,
+                    "status": status,
+                    "intent": intent.label.value if intent else None,
+                    "citations": citations or [],
+                    "usage": {
+                        "prompt_tokens": usage.prompt_tokens,
+                        "completion_tokens": usage.completion_tokens,
+                        "calls": usage.calls,
+                    },
+                },
+            )
+        )
         return events

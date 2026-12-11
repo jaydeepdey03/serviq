@@ -27,7 +27,9 @@ async def test_refund_window_expired(orders):
 async def test_refund_boundary_is_inclusive(orders):
     o = await orders.get_order("ORD-1001")
     assert check_refund_eligibility(o, o.delivered_at + timedelta(days=30), 30).eligible
-    assert not check_refund_eligibility(o, o.delivered_at + timedelta(days=30, seconds=1), 30).eligible
+    assert not check_refund_eligibility(
+        o, o.delivered_at + timedelta(days=30, seconds=1), 30
+    ).eligible
 
 
 async def test_refund_not_delivered(orders):
@@ -37,7 +39,9 @@ async def test_refund_not_delivered(orders):
 
 async def test_cancellation_only_before_shipping(orders):
     assert check_cancellation_eligibility(await orders.get_order("ORD-1002")).eligible
-    assert check_cancellation_eligibility(await orders.get_order("ORD-2001")).code == "ALREADY_SHIPPED"
+    assert (
+        check_cancellation_eligibility(await orders.get_order("ORD-2001")).code == "ALREADY_SHIPPED"
+    )
 
 
 async def test_cancel_is_idempotent_and_guarded(orders):

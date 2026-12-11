@@ -24,6 +24,8 @@ from app.tools.schemas import (
     DeliveryResult,
     OrderArgs,
     OrderResult,
+    RefundArgs,
+    RefundRequestResult,
     RefundResult,
     TicketArgs,
     TicketResult,
@@ -50,11 +52,25 @@ SPECS: dict[str, ToolSpec] = {
     for s in [
         ToolSpec(ToolName.GET_ORDER, "Get order details for the customer.", OrderArgs, False),
         ToolSpec(ToolName.CHECK_DELIVERY, "Get delivery/tracking info.", OrderArgs, False),
-        ToolSpec(ToolName.CHECK_REFUND_ELIGIBILITY, "Deterministic refund eligibility check.",
-                 OrderArgs, False),
-        ToolSpec(ToolName.INITIATE_CANCELLATION,
-                 "Request order cancellation. Requires human approval; not executed immediately.",
-                 CancellationArgs, True),
+        ToolSpec(
+            ToolName.CHECK_REFUND_ELIGIBILITY,
+            "Deterministic refund eligibility check.",
+            OrderArgs,
+            False,
+        ),
+        ToolSpec(
+            ToolName.INITIATE_CANCELLATION,
+            "Request order cancellation. Requires human approval; not executed immediately.",
+            CancellationArgs,
+            True,
+        ),
+        ToolSpec(
+            ToolName.INITIATE_REFUND,
+            "Request a full refund for a delivered order. Requires human approval; "
+            "not executed immediately.",
+            RefundArgs,
+            True,
+        ),
         ToolSpec(ToolName.CREATE_TICKET, "Create a support ticket for a human.", TicketArgs, True),
     ]
 }
@@ -81,6 +97,7 @@ class ToolExecutor:
             ToolName.CHECK_DELIVERY: self._check_delivery,
             ToolName.CHECK_REFUND_ELIGIBILITY: self._check_refund,
             ToolName.INITIATE_CANCELLATION: self._initiate_cancellation,
+            ToolName.INITIATE_REFUND: self._initiate_refund,
             ToolName.CREATE_TICKET: self._create_ticket,
         }
 
@@ -91,7 +108,9 @@ class ToolExecutor:
             lines.append(f"- {spec.name.value}({fields}): {spec.description}")
         return "\n".join(lines)
 
-    async def execute(self, ctx: ToolContext, name: str, raw_args: dict[str, object]) -> ToolOutcome:
+    async def execute(
+        self, ctx: ToolContext, name: str, raw_args: dict[str, object]
+    ) -> ToolOutcome:
         spec = SPECS.get(name)
         if spec is None:
             return ToolOutcome(tool=name, status=ToolStatus.ERROR, message="unknown tool")
@@ -99,8 +118,9 @@ class ToolExecutor:
             args = spec.args_model.model_validate(raw_args)
         except ValidationError as exc:
             fields = sorted({str(e["loc"][0]) for e in exc.errors() if e["loc"]})
-            return ToolOutcome(tool=name, status=ToolStatus.ERROR,
-                               message=f"invalid arguments: {fields}")
+            return ToolOutcome(
+                tool=name, status=ToolStatus.ERROR, message=f"invalid arguments: {fields}"
+            )
 
         key = (
             idempotency_key(ctx.conversation_id, name, args)
@@ -110,8 +130,13 @@ class ToolExecutor:
         if spec.idempotent and (prior := await self._existing(key)):
             return prior
 
-        call = ToolCall(conversation_id=ctx.conversation_id, name=name,
-                        args=args.model_dump(mode="json"), status="running", idempotency_key=key)
+        call = ToolCall(
+            conversation_id=ctx.conversation_id,
+            name=name,
+            args=args.model_dump(mode="json"),
+            status="running",
+            idempotency_key=key,
+        )
         self._session.add(call)
         try:
             await self._session.flush()
@@ -137,9 +162,15 @@ class ToolExecutor:
         call.result = outcome.model_dump(mode="json")
         call.status = outcome.status.value
         call.latency_ms = int((time.perf_counter() - started) * 1000)
-        self._session.add(AuditLog(actor=ctx.actor, action=f"tool.{name}", entity="tool_call",
-                                   entity_id=str(call.id),
-                                   payload={"customer_id": ctx.customer_id, "status": call.status}))
+        self._session.add(
+            AuditLog(
+                actor=ctx.actor,
+                action=f"tool.{name}",
+                entity="tool_call",
+                entity_id=str(call.id),
+                payload={"customer_id": ctx.customer_id, "status": call.status},
+            )
+        )
         await self._session.commit()
         return outcome
 
@@ -154,8 +185,11 @@ class ToolExecutor:
 
     @staticmethod
     def _not_found(tool: str) -> ToolOutcome:
-        return ToolOutcome(tool=tool, status=ToolStatus.NOT_FOUND,
-                           message="No order with that ID was found for this account.")
+        return ToolOutcome(
+            tool=tool,
+            status=ToolStatus.NOT_FOUND,
+            message="No order with that ID was found for this account.",
+        )
 
     @staticmethod
     def _ok(tool: str, result: BaseModel) -> ToolOutcome:
@@ -166,20 +200,38 @@ class ToolExecutor:
         o = await self._owned_order(ctx, args.order_id)
         if o is None:
             return self._not_found("get_order")
-        return self._ok("get_order", OrderResult(
-            order_id=o.id, status=o.status.value, total=str(o.total), currency=o.currency,
-            items=[f"{i.quantity}x {i.name}" for i in o.items], placed_at=o.placed_at.isoformat()))
+        return self._ok(
+            "get_order",
+            OrderResult(
+                order_id=o.id,
+                status=o.status.value,
+                total=str(o.total),
+                currency=o.currency,
+                items=[f"{i.quantity}x {i.name}" for i in o.items],
+                placed_at=o.placed_at.isoformat(),
+            ),
+        )
 
     async def _check_delivery(self, ctx: ToolContext, args: BaseModel, _: ToolCall) -> ToolOutcome:
         assert isinstance(args, OrderArgs)
         o = await self._owned_order(ctx, args.order_id)
         if o is None:
             return self._not_found("check_delivery")
-        iso = lambda d: d.isoformat() if d else None  # noqa: E731
-        return self._ok("check_delivery", DeliveryResult(
-            order_id=o.id, status=o.status.value, carrier=o.carrier,
-            tracking_number=o.tracking_number, estimated_delivery=iso(o.estimated_delivery),
-            delivered_at=iso(o.delivered_at)))
+
+        def iso(d: datetime | None) -> str | None:
+            return d.isoformat() if d else None
+
+        return self._ok(
+            "check_delivery",
+            DeliveryResult(
+                order_id=o.id,
+                status=o.status.value,
+                carrier=o.carrier,
+                tracking_number=o.tracking_number,
+                estimated_delivery=iso(o.estimated_delivery),
+                delivered_at=iso(o.delivered_at),
+            ),
+        )
 
     async def _check_refund(self, ctx: ToolContext, args: BaseModel, _: ToolCall) -> ToolOutcome:
         assert isinstance(args, OrderArgs)
@@ -187,8 +239,10 @@ class ToolExecutor:
         if o is None:
             return self._not_found("check_refund_eligibility")
         d = check_refund_eligibility(o, self._now(), self._s.refund_window_days)
-        return self._ok("check_refund_eligibility", RefundResult(
-            order_id=o.id, eligible=d.eligible, code=d.code, reason=d.reason))
+        return self._ok(
+            "check_refund_eligibility",
+            RefundResult(order_id=o.id, eligible=d.eligible, code=d.code, reason=d.reason),
+        )
 
     async def _initiate_cancellation(
         self, ctx: ToolContext, args: BaseModel, call: ToolCall
@@ -200,10 +254,13 @@ class ToolExecutor:
         decision = check_cancellation_eligibility(o)
         if not decision.eligible:
             return ToolOutcome(
-                tool="initiate_cancellation", status=ToolStatus.DENIED,
-                data=CancellationResult(order_id=o.id, state="rejected",
-                                        reason=decision.reason).model_dump(mode="json"),
-                message=decision.reason)
+                tool="initiate_cancellation",
+                status=ToolStatus.DENIED,
+                data=CancellationResult(
+                    order_id=o.id, state="rejected", reason=decision.reason
+                ).model_dump(mode="json"),
+                message=decision.reason,
+            )
         approval = Approval(
             tool_call_id=call.id,
             expires_at=self._now() + timedelta(hours=self._s.approval_ttl_hours),
@@ -211,16 +268,60 @@ class ToolExecutor:
         self._session.add(approval)
         await self._session.flush()
         return ToolOutcome(
-            tool="initiate_cancellation", status=ToolStatus.PENDING_APPROVAL,
-            data=CancellationResult(order_id=o.id, state="pending_approval",
-                                    reason="Awaiting human approval.",
-                                    approval_id=str(approval.id)).model_dump(mode="json"),
-            message="Cancellation requires human approval.")
+            tool="initiate_cancellation",
+            status=ToolStatus.PENDING_APPROVAL,
+            data=CancellationResult(
+                order_id=o.id,
+                state="pending_approval",
+                reason="Awaiting human approval.",
+                approval_id=str(approval.id),
+            ).model_dump(mode="json"),
+            message="Cancellation requires human approval.",
+        )
+
+    async def _initiate_refund(
+        self, ctx: ToolContext, args: BaseModel, call: ToolCall
+    ) -> ToolOutcome:
+        assert isinstance(args, RefundArgs)
+        o = await self._owned_order(ctx, args.order_id)
+        if o is None:
+            return self._not_found("initiate_refund")
+        decision = check_refund_eligibility(o, self._now(), self._s.refund_window_days)
+        if not decision.eligible:
+            return ToolOutcome(
+                tool="initiate_refund",
+                status=ToolStatus.DENIED,
+                data=RefundRequestResult(
+                    order_id=o.id, state="rejected", reason=decision.reason
+                ).model_dump(mode="json"),
+                message=decision.reason,
+            )
+        approval = Approval(
+            tool_call_id=call.id,
+            expires_at=self._now() + timedelta(hours=self._s.approval_ttl_hours),
+        )
+        self._session.add(approval)
+        await self._session.flush()
+        return ToolOutcome(
+            tool="initiate_refund",
+            status=ToolStatus.PENDING_APPROVAL,
+            data=RefundRequestResult(
+                order_id=o.id,
+                state="pending_approval",
+                reason="Awaiting human approval.",
+                approval_id=str(approval.id),
+            ).model_dump(mode="json"),
+            message="Refund requires human approval.",
+        )
 
     async def _create_ticket(self, ctx: ToolContext, args: BaseModel, _: ToolCall) -> ToolOutcome:
         assert isinstance(args, TicketArgs)
-        ticket = Ticket(conversation_id=ctx.conversation_id, customer_id=ctx.customer_id,
-                        summary=args.summary, priority=args.priority)
+        ticket = Ticket(
+            conversation_id=ctx.conversation_id,
+            customer_id=ctx.customer_id,
+            summary=args.summary,
+            priority=args.priority,
+        )
         self._session.add(ticket)
         await self._session.flush()
         return self._ok("create_ticket", TicketResult(ticket_id=str(ticket.id), status="open"))

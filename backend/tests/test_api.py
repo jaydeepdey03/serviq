@@ -21,7 +21,9 @@ def llm():
 
 @pytest.fixture
 async def client(settings, sessionmaker, llm):
-    app = create_app(settings, llm=llm, sessionmaker=sessionmaker, retriever_factory=lambda s: Retr())
+    app = create_app(
+        settings, llm=llm, sessionmaker=sessionmaker, retriever_factory=lambda s: Retr()
+    )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
         yield c
 
@@ -51,7 +53,9 @@ async def test_chat_stream_persists_turn(client, llm):
         Intent(label=IntentLabel.POLICY_QUESTION, confidence=0.9),
         Decision(action="answer", answer="Within 30 days.", citations=["c1"]),
     ]
-    r = await client.post(f"/v1/conversations/{cid}/messages", headers=h, json={"content": "refund policy?"})
+    r = await client.post(
+        f"/v1/conversations/{cid}/messages", headers=h, json={"content": "refund policy?"}
+    )
     events = parse_sse(r.text)
     assert r.headers["content-type"].startswith("text/event-stream")
     assert [e for e, _ in events][-1] == "done" and "citation" in dict(events)
@@ -65,7 +69,9 @@ async def test_conversation_isolated_between_customers(client):
     cid = (await client.post("/v1/conversations", headers=a)).json()["id"]
     b = await token(client, "cust_bob")
     assert (await client.get(f"/v1/conversations/{cid}", headers=b)).status_code == 404
-    assert (await client.post(f"/v1/conversations/{cid}/messages", headers=b, json={"content": "hi"})).status_code == 404
+    assert (
+        await client.post(f"/v1/conversations/{cid}/messages", headers=b, json={"content": "hi"})
+    ).status_code == 404
 
 
 async def test_cancellation_approval_flow_end_to_end(client, llm):
@@ -73,18 +79,32 @@ async def test_cancellation_approval_flow_end_to_end(client, llm):
     cid = (await client.post("/v1/conversations", headers=alice)).json()["id"]
     llm.script += [
         Intent(label=IntentLabel.CANCEL, confidence=0.9),
-        Decision(action="call_tool", tool_name="initiate_cancellation", tool_args={"order_id": "ORD-1002"}),
+        Decision(
+            action="call_tool",
+            tool_name="initiate_cancellation",
+            tool_args={"order_id": "ORD-1002"},
+        ),
     ]
-    r = await client.post(f"/v1/conversations/{cid}/messages", headers=alice, json={"content": "cancel ORD-1002"})
+    r = await client.post(
+        f"/v1/conversations/{cid}/messages", headers=alice, json={"content": "cancel ORD-1002"}
+    )
     approval_id = dict(parse_sse(r.text))["approval_required"]["approval_id"]
 
     assert (await client.get("/v1/approvals", headers=alice)).status_code == 403
-    assert (await client.post(f"/v1/approvals/{approval_id}/decision", headers=alice, json={"approve": True})).status_code == 403
+    assert (
+        await client.post(
+            f"/v1/approvals/{approval_id}/decision", headers=alice, json={"approve": True}
+        )
+    ).status_code == 403
     staff = await token(client, "agent_1", "agent")
     assert len((await client.get("/v1/approvals", headers=staff)).json()) == 1
-    d = await client.post(f"/v1/approvals/{approval_id}/decision", headers=staff, json={"approve": True})
+    d = await client.post(
+        f"/v1/approvals/{approval_id}/decision", headers=staff, json={"approve": True}
+    )
     assert d.json()["status"] == "approved"
-    again = await client.post(f"/v1/approvals/{approval_id}/decision", headers=staff, json={"approve": True})
+    again = await client.post(
+        f"/v1/approvals/{approval_id}/decision", headers=staff, json={"approve": True}
+    )
     assert again.status_code == 409
 
 

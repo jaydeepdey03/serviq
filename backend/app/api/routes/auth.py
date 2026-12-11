@@ -19,12 +19,18 @@ class Credentials(BaseModel):
 
 
 def _token_response(token: str, settings: Settings) -> dict[str, Any]:
-    return {"access_token": token, "token_type": "bearer", "expires_in": settings.token_ttl_minutes * 60}
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "expires_in": settings.token_ttl_minutes * 60,
+    }
 
 
 @router.post("/register", status_code=201)
 async def register(
-    body: Credentials, session: AsyncSession = Depends(get_session), settings: Settings = Depends(get_settings)
+    body: Credentials,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     """Self-service signup creates customers only; staff accounts come from the CLI."""
     if not settings.allow_self_registration:
@@ -36,7 +42,9 @@ async def register(
 
 @router.post("/login")
 async def login(
-    body: Credentials, session: AsyncSession = Depends(get_session), settings: Settings = Depends(get_settings)
+    body: Credentials,
+    session: AsyncSession = Depends(get_session),
+    settings: Settings = Depends(get_settings),
 ) -> dict[str, Any]:
     token = await AuthService(session, settings).login(body.email, body.password)
     return _token_response(token, settings)

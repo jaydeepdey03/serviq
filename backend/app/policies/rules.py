@@ -17,7 +17,9 @@ def check_refund_eligibility(order: Order, now: datetime, window_days: int) -> R
     if order.status is OrderStatus.CANCELLED:
         return RuleDecision(eligible=False, code="ALREADY_CANCELLED", reason="Order was cancelled.")
     if order.status is OrderStatus.REFUNDED:
-        return RuleDecision(eligible=False, code="ALREADY_REFUNDED", reason="Order was already refunded.")
+        return RuleDecision(
+            eligible=False, code="ALREADY_REFUNDED", reason="Order was already refunded."
+        )
     if order.status is not OrderStatus.DELIVERED or order.delivered_at is None:
         return RuleDecision(
             eligible=False,

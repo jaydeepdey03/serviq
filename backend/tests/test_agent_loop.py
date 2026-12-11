@@ -80,9 +80,17 @@ async def test_hallucinated_citation_escalates(settings):
 
 
 async def test_tool_then_answer(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"})
+    call = Decision(
+        action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"}
+    )
     ans = Decision(action="answer", answer="Delivered.")
-    tools = FakeTools({"get_order": ToolOutcome(tool="get_order", status=ToolStatus.OK, data={"status": "delivered"})})
+    tools = FakeTools(
+        {
+            "get_order": ToolOutcome(
+                tool="get_order", status=ToolStatus.OK, data={"status": "delivered"}
+            )
+        }
+    )
     events, done, tools = await run(
         settings, [intent(IntentLabel.ORDER_STATUS), call, ans], tools=tools, msg="Order ORD-1001?"
     )
@@ -90,21 +98,35 @@ async def test_tool_then_answer(settings):
 
 
 async def test_order_answer_without_tool_data_escalates(settings):
-    _, done, _ = await run(settings, [intent(IntentLabel.ORDER_STATUS), Decision(action="answer", answer="Shipped!")])
+    _, done, _ = await run(
+        settings, [intent(IntentLabel.ORDER_STATUS), Decision(action="answer", answer="Shipped!")]
+    )
     assert done["status"] == "escalated"
 
 
 async def test_pending_approval_stops_loop(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.INITIATE_CANCELLATION, tool_args={"order_id": "ORD-1002"})
-    pending = ToolOutcome(tool="initiate_cancellation", status=ToolStatus.PENDING_APPROVAL,
-                          data={"order_id": "ORD-1002", "approval_id": "a1"})
-    events, done, _ = await run(settings, [intent(IntentLabel.CANCEL), call],
-                                tools=FakeTools({"initiate_cancellation": pending}))
+    call = Decision(
+        action="call_tool",
+        tool_name=ToolName.INITIATE_CANCELLATION,
+        tool_args={"order_id": "ORD-1002"},
+    )
+    pending = ToolOutcome(
+        tool="initiate_cancellation",
+        status=ToolStatus.PENDING_APPROVAL,
+        data={"order_id": "ORD-1002", "approval_id": "a1"},
+    )
+    events, done, _ = await run(
+        settings,
+        [intent(IntentLabel.CANCEL), call],
+        tools=FakeTools({"initiate_cancellation": pending}),
+    )
     assert "approval_required" in types(events) and done["status"] == "pending_approval"
 
 
 async def test_step_limit_escalates(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"})
+    call = Decision(
+        action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"}
+    )
     script = [intent(IntentLabel.ORDER_STATUS)] + [call] * settings.agent_max_steps
     _, done, tools = await run(settings, script)
     assert done["status"] == "escalated"
@@ -162,18 +184,6 @@ def test_decision_schema_validation():
         Decision(action="answer", answer=" ")
     with pytest.raises(ValueError):
         Decision(action="escalate")
-from uuid import uuid4
-
-import pytest
-
-from app.agent.loop import SupportAgent
-from app.agent.schemas import Decision, Intent, IntentLabel
-from app.llm.base import LLMError
-from app.llm.fake import FakeLLM
-from app.rag.service import RetrievedChunk
-from app.tools.schemas import ToolContext, ToolName, ToolOutcome, ToolStatus
-
-CTX = ToolContext(conversation_id=uuid4(), customer_id="cust_alice")
 
 
 class FakeRetriever:
@@ -244,9 +254,17 @@ async def test_hallucinated_citation_escalates(settings):
 
 
 async def test_tool_then_answer(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"})
+    call = Decision(
+        action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"}
+    )
     ans = Decision(action="answer", answer="Delivered.")
-    tools = FakeTools({"get_order": ToolOutcome(tool="get_order", status=ToolStatus.OK, data={"status": "delivered"})})
+    tools = FakeTools(
+        {
+            "get_order": ToolOutcome(
+                tool="get_order", status=ToolStatus.OK, data={"status": "delivered"}
+            )
+        }
+    )
     events, done, tools = await run(
         settings, [intent(IntentLabel.ORDER_STATUS), call, ans], tools=tools, msg="Order ORD-1001?"
     )
@@ -254,21 +272,35 @@ async def test_tool_then_answer(settings):
 
 
 async def test_order_answer_without_tool_data_escalates(settings):
-    _, done, _ = await run(settings, [intent(IntentLabel.ORDER_STATUS), Decision(action="answer", answer="Shipped!")])
+    _, done, _ = await run(
+        settings, [intent(IntentLabel.ORDER_STATUS), Decision(action="answer", answer="Shipped!")]
+    )
     assert done["status"] == "escalated"
 
 
 async def test_pending_approval_stops_loop(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.INITIATE_CANCELLATION, tool_args={"order_id": "ORD-1002"})
-    pending = ToolOutcome(tool="initiate_cancellation", status=ToolStatus.PENDING_APPROVAL,
-                          data={"order_id": "ORD-1002", "approval_id": "a1"})
-    events, done, _ = await run(settings, [intent(IntentLabel.CANCEL), call],
-                                tools=FakeTools({"initiate_cancellation": pending}))
+    call = Decision(
+        action="call_tool",
+        tool_name=ToolName.INITIATE_CANCELLATION,
+        tool_args={"order_id": "ORD-1002"},
+    )
+    pending = ToolOutcome(
+        tool="initiate_cancellation",
+        status=ToolStatus.PENDING_APPROVAL,
+        data={"order_id": "ORD-1002", "approval_id": "a1"},
+    )
+    events, done, _ = await run(
+        settings,
+        [intent(IntentLabel.CANCEL), call],
+        tools=FakeTools({"initiate_cancellation": pending}),
+    )
     assert "approval_required" in types(events) and done["status"] == "pending_approval"
 
 
 async def test_step_limit_escalates(settings):
-    call = Decision(action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"})
+    call = Decision(
+        action="call_tool", tool_name=ToolName.GET_ORDER, tool_args={"order_id": "ORD-1001"}
+    )
     script = [intent(IntentLabel.ORDER_STATUS)] + [call] * settings.agent_max_steps
     _, done, tools = await run(settings, script)
     assert done["status"] == "escalated"

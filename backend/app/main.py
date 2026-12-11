@@ -5,7 +5,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.routes import approvals, conversations, documents, system
+from app.api.routes import approvals, auth, conversations, documents, system
 from app.commerce.base import MockOrderService, OrderService
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -51,10 +51,20 @@ def create_app(
         return JSONResponse(
             status_code=exc.status_code,
             media_type="application/problem+json",
-            content={"type": "about:blank", "title": exc.code, "status": exc.status_code,
-                     "detail": exc.detail},
+            content={
+                "type": "about:blank",
+                "title": exc.code,
+                "status": exc.status_code,
+                "detail": exc.detail,
+            },
         )
 
-    for router in (system.router, conversations.router, documents.router, approvals.router):
+    for router in (
+        system.router,
+        auth.router,
+        conversations.router,
+        documents.router,
+        approvals.router,
+    ):
         app.include_router(router)
     return app
