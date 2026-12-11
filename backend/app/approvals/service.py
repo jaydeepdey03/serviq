@@ -56,10 +56,20 @@ class ApprovalService:
         outcome_msg = reason
         if as_utc(approval.expires_at) < self._now():
             approval.status, call.status, outcome_msg = "expired", "denied", "approval expired"
+            call.result = {
+                **(call.result or {}),
+                "status": "denied",
+                "message": "Approval expired.",
+            }
         elif approve:
             outcome_msg = await self._execute(approval, call, reason)
         else:
             approval.status, call.status = "rejected", "denied"
+            call.result = {
+                **(call.result or {}),
+                "status": "denied",
+                "message": reason or "Rejected by human reviewer.",
+            }
 
         approval.decided_by, approval.decided_at = actor.subject, self._now()
         approval.reason = outcome_msg

@@ -127,8 +127,10 @@ class ToolExecutor:
             if spec.idempotent
             else uuid.uuid4().hex
         )
-        if spec.idempotent and (prior := await self._existing(key)):
-            return prior
+        if spec.idempotent:
+            key, prior = await self._resolve_idempotent_key(key)
+            if prior is not None:
+                return prior
 
         call = ToolCall(
             conversation_id=ctx.conversation_id,
@@ -177,6 +179,25 @@ class ToolExecutor:
     async def _existing(self, key: str) -> ToolOutcome | None:
         row = await self._session.scalar(select(ToolCall).where(ToolCall.idempotency_key == key))
         return ToolOutcome.model_validate(row.result) if row and row.result else None
+
+    async def _resolve_idempotent_key(self, base_key: str) -> tuple[str, ToolOutcome | None]:
+        """Deduplicate in-flight/active calls while allowing re-requests after rejection/expiry."""
+        attempt = 0
+        while True:
+            candidate = base_key if attempt == 0 else f"{base_key}:{attempt}"
+            row = await self._session.scalar(
+                select(ToolCall).where(ToolCall.idempotency_key == candidate)
+            )
+            if row is None:
+                return candidate, None
+            approval_status = await self._session.scalar(
+                select(Approval.status).where(Approval.tool_call_id == row.id)
+            )
+            if approval_status in ("rejected", "expired"):
+                attempt += 1
+                continue
+            outcome = ToolOutcome.model_validate(row.result) if row.result else None
+            return candidate, outcome
 
     async def _owned_order(self, ctx: ToolContext, order_id: str) -> Order | None:
         order = await self._orders.get_order(order_id)

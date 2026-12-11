@@ -101,6 +101,22 @@ async def test_reject_does_not_cancel(session, tools, ctx, orders, settings):
     assert (await orders.get_order("ORD-1002")).status.value == "placed"
 
 
+async def test_rerequest_after_rejection_creates_new_approval(
+    session, tools, ctx, orders, settings
+):
+    first = await tools.execute(ctx, "initiate_cancellation", {"order_id": "ORD-1002"})
+    first_id = uuid.UUID(first.data["approval_id"])
+    await ApprovalService(session, orders, settings).decide(
+        first_id, AGENT, False, "try again later"
+    )
+
+    second = await tools.execute(ctx, "initiate_cancellation", {"order_id": "ORD-1002"})
+    assert second.status is ToolStatus.PENDING_APPROVAL
+    assert second.data["approval_id"] != first.data["approval_id"]
+    pending = await ApprovalService(session, orders, settings).list_pending()
+    assert [str(a.id) for a in pending] == [second.data["approval_id"]]
+
+
 async def test_customer_cannot_approve(session, tools, ctx, orders, settings):
     aid = await _pending(tools, ctx)
     with pytest.raises(ForbiddenError):
