@@ -13,7 +13,7 @@ from app.core.config import Settings
 from app.llm.base import Usage
 
 logger = logging.getLogger(__name__)
-_tracer = trace.get_tracer("support-agent")
+_tracer = trace.get_tracer("serviq")
 
 
 def setup_tracing(settings: Settings) -> None:
@@ -22,7 +22,7 @@ def setup_tracing(settings: Settings) -> None:
         return
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 
-    provider = TracerProvider(resource=Resource.create({"service.name": "support-agent"}))
+    provider = TracerProvider(resource=Resource.create({"service.name": "serviq"}))
     provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
     trace.set_tracer_provider(provider)
 

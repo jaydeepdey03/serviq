@@ -14,7 +14,7 @@ from app.agent.schemas import Decision, Intent, IntentLabel
 from app.core.config import Settings
 from app.guardrails.input import REFUSAL_MESSAGE, injection_reasons, scan_input
 from app.guardrails.output import check_grounding, leaks_system_prompt, redact_pii
-from app.llm.base import ChatMessage, LLMError, LLMProvider, Usage
+from app.llm.base import ChatMessage, LLMError, LLMProvider, LLMProviderError, Usage
 from app.obs.tracing import record_usage, span, start_turn, trace_id_of
 from app.rag.service import RetrievedChunk, Retriever
 from app.tools.schemas import ToolContext, ToolOutcome, ToolStatus
@@ -75,14 +75,20 @@ class SupportAgent:
                 yield e
             return
 
-        intent = await self._classify(text, history, usage, parent)
-        yield AgentEvent("intent", intent.model_dump(mode="json"))
-        if intent.label is IntentLabel.HUMAN_REQUEST:
-            async for e in self._escalate(ctx, "customer_requested_human", text, intent, usage):
-                yield e
+        try:
+            intent = await self._classify(text, history, usage, parent)
+            yield AgentEvent("intent", intent.model_dump(mode="json"))
+            if intent.label is IntentLabel.HUMAN_REQUEST:
+                async for e in self._escalate(ctx, "customer_requested_human", text, intent, usage):
+                    yield e
+                return
+
+            chunks = await self._retrieve(text, parent)
+        except LLMProviderError as exc:
+            logger.warning("LLM provider outage (%s): %s", exc.code, exc)
+            yield AgentEvent("error", {"code": exc.code, "message": exc.user_message})
             return
 
-        chunks = await self._retrieve(text, parent)
         aliases = chunk_aliases(chunks)
         outcomes: list[ToolOutcome] = []
 
@@ -97,6 +103,10 @@ class SupportAgent:
                     )
                     usage.add(u)
                     record_usage(s, u)
+            except LLMProviderError as exc:
+                logger.warning("LLM provider outage (%s): %s", exc.code, exc)
+                yield AgentEvent("error", {"code": exc.code, "message": exc.user_message})
+                return
             except LLMError:
                 logger.exception("decision step failed")
                 async for e in self._escalate(ctx, "llm_error", text, intent, usage):
@@ -143,6 +153,8 @@ class SupportAgent:
                 intent, u = await self._llm.structured(classify_messages(history, text), Intent)
                 usage.add(u)
                 record_usage(s, u)
+        except LLMProviderError:
+            raise
         except LLMError:
             return Intent(label=IntentLabel.OTHER, confidence=0.0)
         if intent.confidence < self._s.intent_min_confidence:
@@ -154,6 +166,8 @@ class SupportAgent:
             with span("rag.retrieve", parent) as s:
                 found = await self._retriever.search(text, self._s.rag_top_k)
                 s.set_attribute("rag.hits", len(found))
+        except LLMProviderError:
+            raise
         except Exception:
             logger.exception("retrieval failed")
             return []

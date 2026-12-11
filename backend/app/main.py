@@ -37,7 +37,7 @@ def create_app(
         if engine is not None:
             await engine.dispose()
 
-    app = FastAPI(title="Support Agent", lifespan=lifespan)
+    app = FastAPI(title="Serviq", lifespan=lifespan)
     app.state.settings = settings
     app.state.sessionmaker = sm
     app.state.llm = provider

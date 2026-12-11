@@ -186,6 +186,93 @@ def test_decision_schema_validation():
         Decision(action="escalate")
 
 
+async def test_provider_outage_or_rate_limit_emits_error_without_escalating(settings):
+    from app.llm.base import LLMProviderError
+
+    # Outage during decision step
+    tools = FakeTools()
+    agent = SupportAgent(
+        FakeLLM(
+            [
+                intent(),
+                LLMProviderError(
+                    "429",
+                    code="rate_limit",
+                    user_message="The AI service is currently rate-limited.",
+                ),
+            ]
+        ),
+        FakeRetriever([chunk()]),
+        tools,
+        settings,
+    )
+    events = [e async for e in agent.run("Hello", [], "", CTX)]
+    assert [e.type for e in events] == ["intent", "error"]
+    assert events[1].data == {
+        "code": "rate_limit",
+        "message": "The AI service is currently rate-limited.",
+    }
+    assert tools.calls == []
+
+    # Outage during classification step
+    tools2 = FakeTools()
+    agent2 = SupportAgent(
+        FakeLLM([LLMProviderError("down", code="llm_unavailable", user_message="Service down")]),
+        FakeRetriever([chunk()]),
+        tools2,
+        settings,
+    )
+    events2 = [e async for e in agent2.run("Hello", [], "", CTX)]
+    assert [e.type for e in events2] == ["error"]
+    assert events2[0].data["code"] == "llm_unavailable"
+    assert tools2.calls == []
+
+    # Outage during embedding retrieval
+    class OutageRetriever:
+        async def search(self, query, k):
+            raise LLMProviderError("429", code="rate_limit", user_message="Rate limited")
+
+    tools3 = FakeTools()
+    agent3 = SupportAgent(FakeLLM([intent()]), OutageRetriever(), tools3, settings)
+    events3 = [e async for e in agent3.run("Policy?", [], "", CTX)]
+    assert [e.type for e in events3] == ["intent", "error"]
+    assert tools3.calls == []
+
+
+async def test_llm_does_not_know_escalates(settings):
+    d = Decision(action="escalate", escalation_reason="Information not found in policy documents")
+    _, done, tools = await run(settings, [intent(), d])
+    assert done["status"] == "escalated" and tools.calls[0][0] == "create_ticket"
+
+
+def test_classify_provider_error_maps_openai_and_instructor_errors():
+    import httpx
+    import openai
+    from instructor.core.exceptions import InstructorRetryException
+
+    from app.llm.openai_compat import classify_provider_error
+
+    req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+    resp = httpx.Response(429, request=req)
+    rate_err = openai.RateLimitError("too many requests", response=resp, body=None)
+    wrapped = InstructorRetryException(
+        "retry failed",
+        n_attempts=2,
+        messages=[],
+        total_usage=0,
+    )
+    wrapped.__cause__ = rate_err
+
+    classified = classify_provider_error(wrapped)
+    assert classified is not None and classified.code == "rate_limit"
+
+    conn_err = openai.APIConnectionError(request=req)
+    classified_conn = classify_provider_error(conn_err)
+    assert classified_conn is not None and classified_conn.code == "llm_unavailable"
+
+    assert classify_provider_error(ValueError("bad json")) is None
+
+
 class FakeRetriever:
     def __init__(self, chunks=None, fail=False):
         self.chunks, self.fail = chunks or [], fail
@@ -358,3 +445,90 @@ def test_decision_schema_validation():
         Decision(action="answer", answer=" ")
     with pytest.raises(ValueError):
         Decision(action="escalate")
+
+
+async def test_provider_outage_or_rate_limit_emits_error_without_escalating(settings):
+    from app.llm.base import LLMProviderError
+
+    # Outage during decision step
+    tools = FakeTools()
+    agent = SupportAgent(
+        FakeLLM(
+            [
+                intent(),
+                LLMProviderError(
+                    "429",
+                    code="rate_limit",
+                    user_message="The AI service is currently rate-limited.",
+                ),
+            ]
+        ),
+        FakeRetriever([chunk()]),
+        tools,
+        settings,
+    )
+    events = [e async for e in agent.run("Hello", [], "", CTX)]
+    assert [e.type for e in events] == ["intent", "error"]
+    assert events[1].data == {
+        "code": "rate_limit",
+        "message": "The AI service is currently rate-limited.",
+    }
+    assert tools.calls == []
+
+    # Outage during classification step
+    tools2 = FakeTools()
+    agent2 = SupportAgent(
+        FakeLLM([LLMProviderError("down", code="llm_unavailable", user_message="Service down")]),
+        FakeRetriever([chunk()]),
+        tools2,
+        settings,
+    )
+    events2 = [e async for e in agent2.run("Hello", [], "", CTX)]
+    assert [e.type for e in events2] == ["error"]
+    assert events2[0].data["code"] == "llm_unavailable"
+    assert tools2.calls == []
+
+    # Outage during embedding retrieval
+    class OutageRetriever:
+        async def search(self, query, k):
+            raise LLMProviderError("429", code="rate_limit", user_message="Rate limited")
+
+    tools3 = FakeTools()
+    agent3 = SupportAgent(FakeLLM([intent()]), OutageRetriever(), tools3, settings)
+    events3 = [e async for e in agent3.run("Policy?", [], "", CTX)]
+    assert [e.type for e in events3] == ["intent", "error"]
+    assert tools3.calls == []
+
+
+async def test_llm_does_not_know_escalates(settings):
+    d = Decision(action="escalate", escalation_reason="Information not found in policy documents")
+    _, done, tools = await run(settings, [intent(), d])
+    assert done["status"] == "escalated" and tools.calls[0][0] == "create_ticket"
+
+
+def test_classify_provider_error_maps_openai_and_instructor_errors():
+    import httpx
+    import openai
+    from instructor.core.exceptions import InstructorRetryException
+
+    from app.llm.openai_compat import classify_provider_error
+
+    req = httpx.Request("POST", "https://example.com/v1/chat/completions")
+    resp = httpx.Response(429, request=req)
+    rate_err = openai.RateLimitError("too many requests", response=resp, body=None)
+    wrapped = InstructorRetryException(
+        "retry failed",
+        n_attempts=2,
+        messages=[],
+        total_usage=0,
+    )
+    wrapped.__cause__ = rate_err
+
+    classified = classify_provider_error(wrapped)
+    assert classified is not None and classified.code == "rate_limit"
+
+    conn_err = openai.APIConnectionError(request=req)
+    classified_conn = classify_provider_error(conn_err)
+    assert classified_conn is not None and classified_conn.code == "llm_unavailable"
+
+    assert classify_provider_error(ValueError("bad json")) is None

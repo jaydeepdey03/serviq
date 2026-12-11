@@ -14,7 +14,7 @@ class Settings(BaseSettings):
 
     llm_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai/"
     llm_api_key: SecretStr = SecretStr("")
-    llm_model: str = "gemini-2.0-flash"
+    llm_model: str = "gemini-3.8-flash"
     embed_model: str = "gemini-embedding-001"
     embed_dim: int = 768
     embed_send_dimensions: bool = False

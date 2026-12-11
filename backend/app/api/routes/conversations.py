@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import uuid
@@ -182,6 +183,9 @@ async def _stream_turn(
                 if ev.type == "done":
                     done = ev.data
                 yield sse(ev.type, ev.data)
+                if ev.type == "token":
+                    # Pace post-guardrail token chunks so ASGI flushes separate SSE frames.
+                    await asyncio.sleep(1.0)
         except Exception:
             logger.exception("agent turn failed")
             yield sse("error", {"message": "Something went wrong. Please try again."})

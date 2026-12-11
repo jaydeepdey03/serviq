@@ -11,6 +11,23 @@ class LLMError(Exception):
     """Provider call failed after retries or returned unusable output."""
 
 
+class LLMProviderError(LLMError):
+    """Upstream rate limit, outage, auth, or network failure (not model uncertainty)."""
+
+    def __init__(
+        self,
+        detail: str,
+        *,
+        code: str = "llm_unavailable",
+        user_message: str | None = None,
+    ) -> None:
+        super().__init__(detail)
+        self.code = code
+        self.user_message = (
+            user_message or "The AI service is temporarily unavailable. Please try again shortly."
+        )
+
+
 @dataclass
 class Usage:
     prompt_tokens: int = 0

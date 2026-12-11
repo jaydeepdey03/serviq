@@ -1,4 +1,4 @@
-# Support Agent – Backend
+# Serviq – Backend
 
 FastAPI service: RAG + tool-calling support agent with human approval, guardrails and OTel tracing.
 
