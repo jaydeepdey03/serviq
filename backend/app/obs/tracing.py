@@ -1,5 +1,5 @@
 import logging
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -40,7 +40,7 @@ def trace_id_of(root: Span) -> str | None:
 
 
 @contextmanager
-def span(name: str, parent: Any = None, **attrs: Any) -> Iterator[Span]:
+def span(name: str, parent: Any = None, **attrs: Any) -> Generator[Span, None, None]:
     with _tracer.start_as_current_span(name, context=parent, attributes=attrs) as s:
         try:
             yield s
